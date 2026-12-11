@@ -153,7 +153,7 @@ class QobuzPluginTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(plugin["api_version"], 2)
         self.assertEqual(plugin["name"], "qobuz")
-        self.assertEqual(plugin["version"], "0.2.0")
+        self.assertEqual(plugin["version"], "0.2.1")
         self.assertEqual(plugin["entrypoint"], "plugin:QobuzPlugin")
         self.assertEqual(set(plugin["capabilities"]), {"indexer", "download_client"})
         self.assertEqual(SOURCE, "plugin:qobuz")
