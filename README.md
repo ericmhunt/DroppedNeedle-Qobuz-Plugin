@@ -15,7 +15,7 @@ Plugins run with the server user's filesystem and network permissions, so review
 
 ## Set up your Qobuz login
 
-Provide your Qobuz user ID and auth token, see [here](https://github.com/ImAiiR/QobuzDownloaderX/wiki/Logging-In-(The-Alternate-Way)) for documentation on how to find those details.  The plugin verifies that the token belongs to that user ID; both fields are required. Do not use your actual Qobuz credentials as that is not supported.
+Provide your Qobuz user ID and auth token; see [the login guide](https://github.com/ImAiiR/QobuzDownloaderX/wiki/Logging-In-(The-Alternate-Way)) for how to find them. The plugin verifies that the token belongs to that user ID, and both fields are required. Qobuz email-and-password login is not supported.
 
 The auth token is marked as a secret setting and encrypted by DroppedNeedle at rest. It is sent in an HTTP header, never in a URL or search result. Enter it only in DroppedNeedle's settings; never share it in issues, chats, logs or screenshots.
 
