@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from tests.fakes.fake_qobuz_api import FakeQobuzAPI, FakeTrack
 from qobuz_api import DownloadNotAuthorized, Track, TrackNotFound
+from tests.fakes.fake_qobuz_api import FakeQobuzAPI, FakeTrack
 
 
 class FakeQobuzAPITests(unittest.IsolatedAsyncioTestCase):

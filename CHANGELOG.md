@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2 — 2026-12-11
+
+### Changed
+
+- Make user ID and auth token the only supported login method; remove username/password settings and the password-login request path.
+
+### Validation
+
+- Ruff and isort (Black profile), offline unit tests, Python compilation, and manifest parsing pass.
+- The maintainer reports a successful live single-track download using user-ID/token authentication; no credentials are included here.
+
 ## 0.2.1 — 2026-12-11
 
 ### Fixed

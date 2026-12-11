@@ -13,7 +13,6 @@ from qobuz_api import (
     sign_file_url,
 )
 
-
 APP_ID = "000000000"
 APP_SECRET = "test-only-app-secret"
 AUTH_TOKEN = "test-user-token"
@@ -104,44 +103,23 @@ class FakeHTTP:
             return FakeResponse(200, content=self.download_body)
         raise AssertionError(f"unexpected GET {url}")
 
-    async def post(self, url: str, *, data=None, headers=None, timeout=None):
-        call = {
-            "method": "POST",
-            "url": url,
-            "data": dict(data or {}),
-            "headers": dict(headers or {}),
-            "timeout": timeout,
-        }
-        self.calls.append(call)
-        if url.endswith("/user/login"):
-            return FakeResponse(
-                200,
-                body={"user_auth_token": AUTH_TOKEN, "user": {"id": 77}},
-            )
-        raise AssertionError(f"unexpected POST {url}")
-
 
 class QobuzHTTPAPITests(unittest.IsolatedAsyncioTestCase):
-    def test_login_mode_is_inferred_from_exclusive_credential_pairs(self) -> None:
+    def test_only_user_id_and_auth_token_configure_api(self) -> None:
         valid_settings = (
-            {"username": "listener@example.test", "password": "not-a-real-password"},
             {"user_id": "77", "auth_token": AUTH_TOKEN},
+            {
+                "user_id": "77",
+                "auth_token": AUTH_TOKEN,
+                "username": "legacy-setting",
+                "password": "legacy-setting",
+            },
         )
         invalid_settings = (
             {},
-            {"username": "listener@example.test"},
             {"user_id": "77"},
-            {
-                "username": "listener@example.test",
-                "password": "not-a-real-password",
-                "user_id": "77",
-                "auth_token": AUTH_TOKEN,
-            },
-            {
-                "username": "listener@example.test",
-                "password": "not-a-real-password",
-                "auth_token": AUTH_TOKEN,
-            },
+            {"auth_token": AUTH_TOKEN},
+            {"username": "legacy-setting", "password": "legacy-setting"},
         )
 
         for settings in valid_settings:
@@ -154,54 +132,15 @@ class QobuzHTTPAPITests(unittest.IsolatedAsyncioTestCase):
                 api = QobuzHTTPAPI(SimpleNamespace(settings=settings, http=FakeHTTP()))
                 self.assertFalse(api.is_configured())
 
-    async def test_invalid_or_mixed_login_settings_fail_before_network_requests(self) -> None:
+    async def test_missing_token_credentials_fail_before_network_requests(self) -> None:
         http = FakeHTTP()
-        api = QobuzHTTPAPI(
-            SimpleNamespace(
-                settings={
-                    "username": "listener@example.test",
-                    "password": "not-a-real-password",
-                    "user_id": "77",
-                    "auth_token": AUTH_TOKEN,
-                },
-                http=http,
-            )
-        )
+        api = QobuzHTTPAPI(SimpleNamespace(settings={"user_id": "77"}, http=http))
 
-        with self.assertRaisesRegex(QobuzAPIError, "leave the other login fields blank"):
+        with self.assertRaisesRegex(QobuzAPIError, "user ID and auth token"):
             await api.check_connection()
         self.assertEqual(http.calls, [])
 
-    async def test_password_login_and_track_search_use_headers_and_form_post(self) -> None:
-        http = FakeHTTP()
-        api = QobuzHTTPAPI(
-            SimpleNamespace(
-                settings={
-                    "username": "listener@example.test",
-                    "password": "not-a-real-password",
-                },
-                http=http,
-            )
-        )
-
-        self.assertTrue(api.is_configured())
-        tracks = await api.search_tracks("Miles Davis Blue in Green", limit=20)
-
-        self.assertEqual(len(tracks), 1)
-        self.assertEqual(tracks[0].id, "42")
-        self.assertEqual(tracks[0].artist, "Miles Davis")
-        self.assertEqual(tracks[0].album, "Kind of Blue")
-        login = next(call for call in http.calls if call["url"].endswith("/user/login"))
-        self.assertEqual(login["method"], "POST")
-        self.assertEqual(login["data"]["email"], "listener@example.test")
-        self.assertEqual(login["data"]["password"], "not-a-real-password")
-        self.assertNotIn("password", login["url"])
-        search = next(call for call in http.calls if call["url"].endswith("/track/search"))
-        self.assertEqual(search["params"]["query"], "Miles Davis Blue in Green")
-        self.assertEqual(search["headers"]["X-User-Auth-Token"], AUTH_TOKEN)
-        self.assertNotIn("user_auth_token", search["params"])
-
-    async def test_token_login_checks_the_user_id_and_never_uses_a_password_login(self) -> None:
+    async def test_token_login_checks_the_user_id(self) -> None:
         http = FakeHTTP()
         api = QobuzHTTPAPI(
             SimpleNamespace(
@@ -216,6 +155,26 @@ class QobuzHTTPAPITests(unittest.IsolatedAsyncioTestCase):
         user = next(call for call in http.calls if call["url"].endswith("/user/get"))
         self.assertEqual(user["headers"]["X-User-Auth-Token"], AUTH_TOKEN)
         self.assertNotIn("user_auth_token", user["params"])
+
+    async def test_token_login_and_track_search_use_auth_header(self) -> None:
+        http = FakeHTTP()
+        api = QobuzHTTPAPI(
+            SimpleNamespace(
+                settings={"user_id": "77", "auth_token": AUTH_TOKEN},
+                http=http,
+            )
+        )
+
+        tracks = await api.search_tracks("Miles Davis Blue in Green", limit=20)
+
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(tracks[0].id, "42")
+        self.assertEqual(tracks[0].artist, "Miles Davis")
+        self.assertEqual(tracks[0].album, "Kind of Blue")
+        search = next(call for call in http.calls if call["url"].endswith("/track/search"))
+        self.assertEqual(search["params"]["query"], "Miles Davis Blue in Green")
+        self.assertEqual(search["headers"]["X-User-Auth-Token"], AUTH_TOKEN)
+        self.assertNotIn("user_auth_token", search["params"])
 
     async def test_token_mode_rejects_a_mismatched_user_id(self) -> None:
         http = FakeHTTP()

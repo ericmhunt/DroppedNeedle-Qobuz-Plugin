@@ -16,14 +16,9 @@ The repository must be public and contain the plugin files before DroppedNeedle 
 
 ## Set up your Qobuz login
 
-Enter credentials for exactly one login method; the plugin detects which method to use from the fields you fill in:
+Provide your Qobuz user ID and auth token. The plugin verifies that the token belongs to that user ID; both fields are required. Password login is not supported.
 
-- **Username and password:** provide your Qobuz username or email and password. Leave the user ID and auth token blank.
-- **User ID and auth token:** provide your user ID and auth token. The plugin checks that the token belongs to that user ID. Leave the username and password blank.
-
-If both methods are filled in, or neither pair is complete, the plugin reports a configuration error rather than guessing.
-
-The password and auth token are marked as secret settings and encrypted by DroppedNeedle at rest. Password login is sent as a form POST; the token is sent in an HTTP header. Neither is placed in search-result data or a URL. Enter credentials only in DroppedNeedle's settings—do not post them in issues, chat, logs, screenshots, or test fixtures.
+The auth token is marked as a secret setting and encrypted by DroppedNeedle at rest. It is sent in an HTTP header, never in a URL or search-result data. Enter it only in DroppedNeedle's settings—do not post it in issues, chat, logs, screenshots, or test fixtures.
 
 The plugin does not include Qobuz app IDs or app secrets. At runtime, it fetches the public Qobuz Web Player page and JavaScript bundle and extracts candidate values in memory. It uses the app ID for account requests; when downloading, it tests the extracted secret candidates with the signed request for the selected track and keeps a successful candidate in memory. It does not rehost the bundle or save or log the extracted values. Qobuz may change the bundle and break this process.
 
