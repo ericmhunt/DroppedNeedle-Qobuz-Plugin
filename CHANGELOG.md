@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0 — 2026-12-11
+
+### Added
+
+- Add Qobuz album search and full-album downloads while retaining individual-track search and download.
+- Fetch complete album track listings with pagination and save album tracks sequentially with disc/track numbering.
+- Stage album files and roll back partial outputs on provider errors, local failures, timeouts, or cancellation.
+- Enforce limits of 100 tracks, 512 MiB per track, 1 GiB per album, and 110 seconds per album enqueue.
+
+### Security
+
+- Tighten media URL validation to reject non-HTTPS URLs, embedded credentials, nonstandard ports, local hostnames, and non-global IP addresses.
+- Add a shared local/CI check script for Ruff, isort, unit tests, compilation, and manifest validation.
+
+### Validation
+
+- Offline unit tests cover album parsing, pagination, authentication headers, download lifecycle, limits, and rollback.
+- Album behavior has not been tested against a live Qobuz account or native DroppedNeedle host.
+
 ## 0.2.2 — 2026-12-11
 
 ### Changed
