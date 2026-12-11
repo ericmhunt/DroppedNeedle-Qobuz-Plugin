@@ -30,8 +30,6 @@ QUALITY_FORMATS = {
     "flac24_max": 27,
 }
 FORMAT_EXTENSIONS = {5: ".mp3", 6: ".flac", 7: ".flac", 27: ".flac"}
-PROBE_TRACK_ID = "197432204"
-PROBE_FORMAT_ID = 5
 SECRET_TAIL_LENGTH = 44
 MAX_TRACK_BYTES = 512 * 1024 * 1024
 
@@ -133,6 +131,7 @@ class QobuzHTTPAPI:
     def __init__(self, context: Any) -> None:
         self.ctx = context
         self._app_credentials: tuple[str, str] | None = None
+        self._app_candidates: tuple[str, tuple[str, ...]] | None = None
         self._session_token = ""
         self._session_identity = ""
         self._download_urls: dict[str, str] = {}
@@ -193,24 +192,42 @@ class QobuzHTTPAPI:
         if format_id is None:
             raise QobuzAPIError("audio quality setting must be flac24_max, flac24, flac16, or mp3_320")
 
-        timestamp = int(time.time())
-        _, app_secret = await self._get_app_credentials()
-        signature = sign_file_url(track_id, format_id, timestamp, app_secret)
-        try:
-            body = await self._authenticated_get(
-                "track/getFileUrl",
-                {
-                    "request_ts": str(timestamp),
-                    "request_sig": signature,
-                    "track_id": track_id,
-                    "format_id": str(format_id),
-                    "intent": "stream",
-                },
+        await self._ensure_authenticated()
+        app_id, candidates = await self._get_app_candidates()
+        if self._app_credentials is not None:
+            candidates = (self._app_credentials[1],)
+
+        body: dict[str, Any] | None = None
+        last_signature_error: QobuzAPIError | None = None
+        for app_secret in candidates:
+            timestamp = int(time.time())
+            try:
+                body = await self._authenticated_get(
+                    "track/getFileUrl",
+                    {
+                        "request_ts": str(timestamp),
+                        "request_sig": sign_file_url(track_id, format_id, timestamp, app_secret),
+                        "track_id": track_id,
+                        "format_id": str(format_id),
+                        "intent": "stream",
+                    },
+                )
+            except QobuzAPIError as exc:
+                if exc.status_code == 404:
+                    raise TrackNotFound("Qobuz could not find a file for this track") from exc
+                if exc.status_code == 400:
+                    last_signature_error = exc
+                    continue
+                raise
+
+            self._app_credentials = (app_id, app_secret)
+            break
+
+        if body is None:
+            raise QobuzAPIError(
+                "Qobuz rejected the signed track URL using the current Web Player app credentials",
+                status_code=last_signature_error.status_code if last_signature_error else None,
             )
-        except QobuzAPIError as exc:
-            if exc.status_code == 404:
-                raise TrackNotFound("Qobuz could not find a file for this track") from exc
-            raise
 
         if body.get("sample") is True:
             raise DownloadNotAuthorized("Qobuz returned only a preview for this track")
@@ -255,7 +272,7 @@ class QobuzHTTPAPI:
 
     async def _authenticated_get(self, endpoint: str, params: dict[str, str] | None = None) -> dict[str, Any]:
         await self._ensure_authenticated()
-        app_id, _ = await self._get_app_credentials()
+        app_id, _ = await self._get_app_candidates()
         response = await self._api_get(endpoint, params or {}, app_id=app_id, token=self._session_token)
         if int(getattr(response, "status_code", 0) or 0) == 401 and self._auth_mode() == "password":
             self._session_token = ""
@@ -279,7 +296,7 @@ class QobuzHTTPAPI:
             if self._session_token and self._session_identity == identity:
                 return
             self._session_token = ""
-            app_id, _ = await self._get_app_credentials()
+            app_id, _ = await self._get_app_candidates()
             mode = self._auth_mode()
             if mode == "password":
                 body = await self._password_login(app_id)
@@ -312,9 +329,9 @@ class QobuzHTTPAPI:
             raise QobuzAPIError("Qobuz password login failed due to a network error") from exc
         return _json_response(response, "user/login", hide_body=True)
 
-    async def _get_app_credentials(self) -> tuple[str, str]:
-        if self._app_credentials is not None:
-            return self._app_credentials
+    async def _get_app_candidates(self) -> tuple[str, tuple[str, ...]]:
+        if self._app_candidates is not None:
+            return self._app_candidates
 
         page = await self._web_get(f"{WEB_BASE}/login")
         bundle_path = _find_bundle_path(page)
@@ -326,29 +343,8 @@ class QobuzHTTPAPI:
         if not app_id or not secrets:
             raise QobuzAPIError("could not find app credentials in the current Qobuz Web Player bundle")
 
-        for secret in secrets[:3]:
-            response = await self._api_get(
-                "track/getFileUrl",
-                {
-                    "request_ts": str(timestamp := int(time.time())),
-                    "request_sig": sign_file_url(PROBE_TRACK_ID, PROBE_FORMAT_ID, timestamp, secret),
-                    "track_id": PROBE_TRACK_ID,
-                    "format_id": str(PROBE_FORMAT_ID),
-                    "intent": "stream",
-                },
-                app_id=app_id,
-                token="",
-            )
-            status = int(getattr(response, "status_code", 0) or 0)
-            if 200 <= status < 300:
-                self._app_credentials = (app_id, secret)
-                return self._app_credentials
-            if status in {403, 429} or status >= 500:
-                raise QobuzAPIError(
-                    f"Qobuz app-credential validation returned HTTP {status}", status_code=status
-                )
-
-        raise QobuzAPIError("Qobuz refused the app credentials found in its current Web Player bundle")
+        self._app_candidates = (app_id, tuple(secrets[:3]))
+        return self._app_candidates
 
     async def _web_get(self, url: str) -> str:
         try:

@@ -19,6 +19,13 @@ APP_SECRET = "test-only-app-secret"
 AUTH_TOKEN = "test-user-token"
 
 
+def _hidden_secret(secret: str) -> tuple[str, str, str]:
+    encoded = base64.b64encode(secret.encode()).decode() + ("T" * 44)
+    seed, rest = encoded[:10], encoded[10:]
+    info, extras = rest[: len(rest) // 2], rest[len(rest) // 2 :]
+    return seed, info, extras
+
+
 class FakeResponse:
     def __init__(self, status_code: int, body: dict | None = None, *, text: str = "", content: bytes = b"") -> None:
         self.status_code = status_code
@@ -59,8 +66,8 @@ class FakeHTTP:
         if url == f"https://play.qobuz.com{self.bundle_path}":
             return FakeResponse(200, text=self.bundle_text)
         if url.endswith("/track/getFileUrl"):
-            if "X-User-Auth-Token" in call["headers"]:
-                return FakeResponse(200, body=self.track_url_body)
+            if "X-User-Auth-Token" not in call["headers"]:
+                return FakeResponse(401, body={"message": "authentication required"})
             timestamp = int(call["params"]["request_ts"])
             expected = sign_file_url(
                 call["params"]["track_id"],
@@ -69,8 +76,8 @@ class FakeHTTP:
                 APP_SECRET,
             )
             if call["params"].get("request_sig") != expected:
-                return FakeResponse(401, body={"message": "bad signature"})
-            return FakeResponse(200, body={"url": "https://cdn.qobuz.test/probe"})
+                return FakeResponse(400, body={"message": "invalid signature"})
+            return FakeResponse(200, body=self.track_url_body)
         if url.endswith("/user/get"):
             return FakeResponse(200, body={"id": 77, "display_name": "Test User"})
         if url.endswith("/track/search"):
@@ -241,6 +248,9 @@ class QobuzHTTPAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(get_url["params"]["intent"], "stream")
         self.assertEqual(get_url["headers"]["X-User-Auth-Token"], AUTH_TOKEN)
         self.assertNotIn("user_auth_token", get_url["params"])
+        file_url_calls = [call for call in http.calls if call["url"].endswith("/track/getFileUrl")]
+        self.assertTrue(file_url_calls)
+        self.assertTrue(all("X-User-Auth-Token" in call["headers"] for call in file_url_calls))
 
         content = await api.download(grant)
         self.assertEqual(content, http.download_body)
@@ -260,6 +270,29 @@ class QobuzHTTPAPITests(unittest.IsolatedAsyncioTestCase):
         http.track_url_body = {"url": "https://cdn.qobuz.test/preview", "sample": True}
         with self.assertRaises(DownloadNotAuthorized):
             await api.request_download("42", "flac24_max")
+
+    async def test_signed_download_tries_remaining_candidates_with_the_account_token(self) -> None:
+        http = FakeHTTP()
+        wrong_secret = "a" * 32
+        seed, info, extras = _hidden_secret(wrong_secret)
+        http.bundle_text = (
+            f'production:{{api:{{appId:"{APP_ID}",appSecret:"{APP_SECRET}"}}}} '
+            f'a.initialSeed("{seed}",window.utimezone.berlin) '
+            f'name:"Europe/Berlin",info:"{info}",extras:"{extras}"'
+        )
+        api = QobuzHTTPAPI(
+            SimpleNamespace(
+                settings={"user_id": "77", "auth_token": AUTH_TOKEN},
+                http=http,
+            )
+        )
+
+        grant = await api.request_download("42", "flac24_max")
+
+        self.assertEqual(grant.filename, "track-42.flac")
+        file_url_calls = [call for call in http.calls if call["url"].endswith("/track/getFileUrl")]
+        self.assertEqual(len(file_url_calls), 2)
+        self.assertTrue(all("X-User-Auth-Token" in call["headers"] for call in file_url_calls))
 
     async def test_app_credentials_are_extracted_without_fallback_constants(self) -> None:
         tail = "T" * 44

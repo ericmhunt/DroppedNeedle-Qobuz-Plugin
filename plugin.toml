@@ -1,7 +1,7 @@
 [plugin]
 name = "qobuz"
 display_name = "Qobuz"
-version = "0.2.0"
+version = "0.2.1"
 api_version = 2
 entrypoint = "plugin:QobuzPlugin"
 capabilities = ["download_client", "indexer"]

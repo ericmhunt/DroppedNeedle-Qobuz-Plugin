@@ -25,7 +25,7 @@ If both methods are filled in, or neither pair is complete, the plugin reports a
 
 The password and auth token are marked as secret settings and encrypted by DroppedNeedle at rest. Password login is sent as a form POST; the token is sent in an HTTP header. Neither is placed in search-result data or a URL. Enter credentials only in DroppedNeedle's settings—do not post them in issues, chat, logs, screenshots, or test fixtures.
 
-The plugin does not include Qobuz app IDs or app secrets. At runtime, it fetches the public Qobuz Web Player page and JavaScript bundle, extracts candidate values in memory, and checks them before use. It does not rehost the bundle or save or log the extracted values. Qobuz may change the bundle and break this process.
+The plugin does not include Qobuz app IDs or app secrets. At runtime, it fetches the public Qobuz Web Player page and JavaScript bundle and extracts candidate values in memory. It uses the app ID for account requests; when downloading, it tests the extracted secret candidates with the signed request for the selected track and keeps a successful candidate in memory. It does not rehost the bundle or save or log the extracted values. Qobuz may change the bundle and break this process.
 
 ## What works—and what does not
 
