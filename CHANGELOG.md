@@ -17,7 +17,7 @@
 ### Validation
 
 - Offline unit tests cover album parsing, pagination, authentication headers, download lifecycle, limits, and rollback.
-- Album behavior has not been tested against a live Qobuz account or native DroppedNeedle host.
+- The maintainer confirmed a successful live full-album download. This manual smoke test is separate from automated tests and does not establish compatibility across accounts or environments.
 
 ## 0.2.2 — 2026-12-11
 
