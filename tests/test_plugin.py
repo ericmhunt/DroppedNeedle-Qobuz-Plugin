@@ -50,7 +50,8 @@ class QobuzPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(production.is_configured())
         health = await production.health_check()
         self.assertEqual(health.status, "error")
-        self.assertIn("credentials", health.message)
+        self.assertIn("username and password", health.message)
+        self.assertIn("user ID and auth token", health.message)
 
     async def test_search_track_returns_fixture_metadata_and_stable_payload(self) -> None:
         results = await self.plugin.search_track(
@@ -152,12 +153,14 @@ class QobuzPluginTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(plugin["api_version"], 2)
         self.assertEqual(plugin["name"], "qobuz")
+        self.assertEqual(plugin["version"], "0.2.0")
         self.assertEqual(plugin["entrypoint"], "plugin:QobuzPlugin")
         self.assertEqual(set(plugin["capabilities"]), {"indexer", "download_client"})
         self.assertEqual(SOURCE, "plugin:qobuz")
         self.assertEqual(manifest["capability"][0]["display_name"], "Qobuz")
         self.assertEqual(manifest["capability"][1]["target_source"], SOURCE)
         settings = {setting["key"]: setting for setting in manifest["settings"]}
+        self.assertNotIn("auth_mode", settings)
         self.assertTrue(settings["password"]["secret"])
         self.assertTrue(settings["auth_token"]["secret"])
         self.assertEqual(settings["audio_quality"]["key"], "audio_quality")

@@ -139,12 +139,7 @@ class QobuzHTTPAPI:
         self._auth_lock = asyncio.Lock()
 
     def is_configured(self) -> bool:
-        mode = self._auth_mode()
-        if mode == "password":
-            return bool(self._setting("username") and self._setting("password"))
-        if mode == "token":
-            return bool(self._setting("user_id") and self._setting("auth_token"))
-        return False
+        return bool(self._auth_mode())
 
     async def check_connection(self) -> None:
         user = await self._authenticated_get("user/get")
@@ -271,7 +266,10 @@ class QobuzHTTPAPI:
 
     async def _ensure_authenticated(self) -> None:
         if not self.is_configured():
-            raise QobuzAPIError("configure password login or token login in the plugin settings")
+            raise QobuzAPIError(
+                "enter either a Qobuz username and password, or a user ID and auth token; "
+                "leave the other login fields blank"
+            )
         identity = self._identity_fingerprint()
         if self._session_token and self._session_identity == identity:
             return
@@ -288,11 +286,6 @@ class QobuzHTTPAPI:
                 token = body.get("user_auth_token")
                 if not isinstance(token, str) or not token:
                     raise QobuzAPIError("Qobuz password login returned no auth token")
-                user = body.get("user")
-                supplied_id = self._setting("user_id")
-                returned_id = str(user.get("id", "")) if isinstance(user, dict) else ""
-                if supplied_id and returned_id and returned_id != supplied_id:
-                    raise QobuzAPIError("Qobuz password login returned a different configured user ID")
             else:
                 token = self._setting("auth_token")
                 user = await self._api_get_json(
@@ -405,10 +398,14 @@ class QobuzHTTPAPI:
         return _json_response(response, endpoint)
 
     def _auth_mode(self) -> str:
-        raw = self._setting("auth_mode").casefold().replace("-", "_").replace(" ", "_")
-        if raw in {"password", "username_password", "username_email_password"}:
+        username = self._setting("username")
+        password = self._setting("password")
+        user_id = self._setting("user_id")
+        auth_token = self._setting("auth_token")
+
+        if username and password and not user_id and not auth_token:
             return "password"
-        if raw in {"token", "user_id_token", "userid_token", "user_id_auth_token"}:
+        if user_id and auth_token and not username and not password:
             return "token"
         return ""
 
