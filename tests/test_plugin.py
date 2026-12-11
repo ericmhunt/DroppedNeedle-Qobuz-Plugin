@@ -13,8 +13,8 @@ from tests.fakes import plugin_sdk
 # The host supplies this module at runtime; unit tests use the same-shaped local stand-in.
 sys.modules["droppedneedle_plugin"] = plugin_sdk
 
-from tests.fakes.fake_qobuz_api import sample_fake_qobuz_api
 from plugin import JOB_PREFIX, SOURCE, QobuzPlugin
+from tests.fakes.fake_qobuz_api import sample_fake_qobuz_api
 
 
 class MemoryLogger:
@@ -50,7 +50,6 @@ class QobuzPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(production.is_configured())
         health = await production.health_check()
         self.assertEqual(health.status, "error")
-        self.assertIn("username and password", health.message)
         self.assertIn("user ID and auth token", health.message)
 
     async def test_search_track_returns_fixture_metadata_and_stable_payload(self) -> None:
@@ -153,7 +152,7 @@ class QobuzPluginTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(plugin["api_version"], 2)
         self.assertEqual(plugin["name"], "qobuz")
-        self.assertEqual(plugin["version"], "0.2.1")
+        self.assertEqual(plugin["version"], "0.2.2")
         self.assertEqual(plugin["entrypoint"], "plugin:QobuzPlugin")
         self.assertEqual(set(plugin["capabilities"]), {"indexer", "download_client"})
         self.assertEqual(SOURCE, "plugin:qobuz")
@@ -161,7 +160,9 @@ class QobuzPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manifest["capability"][1]["target_source"], SOURCE)
         settings = {setting["key"]: setting for setting in manifest["settings"]}
         self.assertNotIn("auth_mode", settings)
-        self.assertTrue(settings["password"]["secret"])
+        self.assertNotIn("username", settings)
+        self.assertNotIn("password", settings)
+        self.assertIn("user_id", settings)
         self.assertTrue(settings["auth_token"]["secret"])
         self.assertEqual(settings["audio_quality"]["key"], "audio_quality")
 

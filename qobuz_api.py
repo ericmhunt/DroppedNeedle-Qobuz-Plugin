@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-
 API_BASE = "https://www.qobuz.com/api.json/0.2"
 WEB_BASE = "https://play.qobuz.com"
 PLAYER_URL = "https://play.qobuz.com/"
@@ -138,11 +137,11 @@ class QobuzHTTPAPI:
         self._auth_lock = asyncio.Lock()
 
     def is_configured(self) -> bool:
-        return bool(self._auth_mode())
+        return bool(self._setting("user_id") and self._setting("auth_token"))
 
     async def check_connection(self) -> None:
         user = await self._authenticated_get("user/get")
-        expected_id = self._setting("user_id") if self._auth_mode() == "token" else ""
+        expected_id = self._setting("user_id")
         if expected_id and str(user.get("id", "")) != expected_id:
             self._session_token = ""
             self._session_identity = ""
@@ -274,19 +273,11 @@ class QobuzHTTPAPI:
         await self._ensure_authenticated()
         app_id, _ = await self._get_app_candidates()
         response = await self._api_get(endpoint, params or {}, app_id=app_id, token=self._session_token)
-        if int(getattr(response, "status_code", 0) or 0) == 401 and self._auth_mode() == "password":
-            self._session_token = ""
-            self._session_identity = ""
-            await self._ensure_authenticated()
-            response = await self._api_get(endpoint, params or {}, app_id=app_id, token=self._session_token)
         return _json_response(response, endpoint)
 
     async def _ensure_authenticated(self) -> None:
         if not self.is_configured():
-            raise QobuzAPIError(
-                "enter either a Qobuz username and password, or a user ID and auth token; "
-                "leave the other login fields blank"
-            )
+            raise QobuzAPIError("enter both a Qobuz user ID and auth token")
         identity = self._identity_fingerprint()
         if self._session_token and self._session_identity == identity:
             return
@@ -297,37 +288,16 @@ class QobuzHTTPAPI:
                 return
             self._session_token = ""
             app_id, _ = await self._get_app_candidates()
-            mode = self._auth_mode()
-            if mode == "password":
-                body = await self._password_login(app_id)
-                token = body.get("user_auth_token")
-                if not isinstance(token, str) or not token:
-                    raise QobuzAPIError("Qobuz password login returned no auth token")
-            else:
-                token = self._setting("auth_token")
-                user = await self._api_get_json(
-                    "user/get", {}, app_id=app_id, token=token
-                )
-                expected_id = self._setting("user_id")
-                if str(user.get("id", "")) != expected_id:
-                    raise QobuzAPIError("Qobuz user ID does not match the supplied auth token")
+            token = self._setting("auth_token")
+            user = await self._api_get_json(
+                "user/get", {}, app_id=app_id, token=token
+            )
+            expected_id = self._setting("user_id")
+            if str(user.get("id", "")) != expected_id:
+                raise QobuzAPIError("Qobuz user ID does not match the supplied auth token")
             self._session_token = token
             self._session_identity = identity
 
-    async def _password_login(self, app_id: str) -> dict[str, Any]:
-        url = f"{API_BASE}/user/login"
-        form = {
-            "app_id": app_id,
-            "email": self._setting("username"),
-            "password": self._setting("password"),
-        }
-        headers = dict(_API_HEADERS)
-        headers["X-App-Id"] = app_id
-        try:
-            response = await self.ctx.http.post(url, data=form, headers=headers, timeout=30.0)
-        except Exception as exc:  # do not leak the form body or credentials
-            raise QobuzAPIError("Qobuz password login failed due to a network error") from exc
-        return _json_response(response, "user/login", hide_body=True)
 
     async def _get_app_candidates(self) -> tuple[str, tuple[str, ...]]:
         if self._app_candidates is not None:
@@ -393,29 +363,13 @@ class QobuzHTTPAPI:
         response = await self._api_get(endpoint, params, app_id=app_id, token=token)
         return _json_response(response, endpoint)
 
-    def _auth_mode(self) -> str:
-        username = self._setting("username")
-        password = self._setting("password")
-        user_id = self._setting("user_id")
-        auth_token = self._setting("auth_token")
-
-        if username and password and not user_id and not auth_token:
-            return "password"
-        if user_id and auth_token and not username and not password:
-            return "token"
-        return ""
 
     def _setting(self, key: str) -> str:
         value = self.ctx.settings.get(key, "")
         return value.strip() if isinstance(value, str) else str(value or "").strip()
 
     def _identity_fingerprint(self) -> str:
-        mode = self._auth_mode()
-        values = (
-            mode,
-            self._setting("username") if mode == "password" else self._setting("user_id"),
-            self._setting("password") if mode == "password" else self._setting("auth_token"),
-        )
+        values = ("token", self._setting("user_id"), self._setting("auth_token"))
         return hashlib.sha256("\0".join(values).encode("utf-8")).hexdigest()
 
 
@@ -493,15 +447,14 @@ def _positive_int(value: Any) -> int | None:
     return integer if integer > 0 else None
 
 
-def _json_response(response: Any, endpoint: str, *, hide_body: bool = False) -> dict[str, Any]:
+def _json_response(response: Any, endpoint: str) -> dict[str, Any]:
     status = int(getattr(response, "status_code", 0) or 0)
     if status < 200 or status >= 300:
         raise QobuzAPIError(f"Qobuz {endpoint} returned HTTP {status}", status_code=status)
     try:
         body = response.json()
     except (ValueError, TypeError, AttributeError) as exc:
-        detail = "Qobuz password login returned invalid JSON" if hide_body else f"Qobuz {endpoint} returned invalid JSON"
-        raise QobuzAPIError(detail, status_code=status) from exc
+        raise QobuzAPIError(f"Qobuz {endpoint} returned invalid JSON", status_code=status) from exc
     if not isinstance(body, dict):
         raise QobuzAPIError(f"Qobuz {endpoint} returned an invalid response", status_code=status)
     return body

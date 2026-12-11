@@ -1,7 +1,7 @@
 [plugin]
 name = "qobuz"
 display_name = "Qobuz"
-version = "0.2.1"
+version = "0.2.2"
 api_version = 2
 entrypoint = "plugin:QobuzPlugin"
 capabilities = ["download_client", "indexer"]
@@ -9,26 +9,16 @@ description = "Direct Qobuz track search and downloads using account credentials
 author = "DroppedNeedle-Qobuz-Plugin contributors"
 
 
-[[settings]]
-key = "username"
-label = "Qobuz username or email"
-help = "Used for password login; leave blank when using an auth token."
-
-[[settings]]
-key = "password"
-label = "Qobuz password"
-help = "Used for password login; leave blank when using an auth token."
-secret = true
 
 [[settings]]
 key = "user_id"
 label = "Qobuz user ID"
-help = "Used for token login and checked against the Qobuz account; leave blank for password login."
+help = "Checked against the Qobuz account associated with the auth token."
 
 [[settings]]
 key = "auth_token"
 label = "Qobuz auth token"
-help = "Used for token login; leave blank when using a password."
+help = "Authenticates the Qobuz account associated with the user ID."
 secret = true
 
 [[settings]]

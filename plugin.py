@@ -30,7 +30,6 @@ from qobuz_api import (
     TrackNotFound,
 )
 
-
 SOURCE = "plugin:qobuz"
 PAYLOAD_QUALITY = "flac24_max"
 JOB_PREFIX = "qobuz-"
@@ -60,10 +59,7 @@ class QobuzPlugin:
         if not self.is_configured():
             return ServiceStatus(
                 status="error",
-                message=(
-                    "Enter either a Qobuz username and password, or a user ID and auth token. "
-                    "Leave the other login fields blank."
-                ),
+                message="Enter both a Qobuz user ID and auth token.",
             )
         try:
             await self.api.check_connection()
