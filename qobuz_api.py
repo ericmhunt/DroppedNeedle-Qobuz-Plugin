@@ -30,7 +30,10 @@ QUALITY_FORMATS = {
 }
 FORMAT_EXTENSIONS = {5: ".mp3", 6: ".flac", 7: ".flac", 27: ".flac"}
 SECRET_TAIL_LENGTH = 44
+ALBUM_TRACK_PAGE_SIZE = 50
+MAX_ALBUM_TRACKS = 100
 MAX_TRACK_BYTES = 512 * 1024 * 1024
+MAX_ALBUM_BYTES = 1024 * 1024 * 1024
 
 _WEB_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -77,6 +80,22 @@ class Track:
     artist: str
     album: str
     duration_seconds: int | None = None
+    track_number: int | None = None
+    disc_number: int | None = None
+    streamable: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Album:
+    id: str
+    title: str
+    artist: str
+    tracks_count: int = 0
+    year: int | None = None
+    version: str = ""
+    maximum_bit_depth: int = 0
+    streamable: bool = True
+    tracks: tuple[Track, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +121,10 @@ class TrackNotFound(QobuzAPIError):
     """The provider does not know the requested track."""
 
 
+class AlbumNotFound(QobuzAPIError):
+    """The provider does not know the requested album."""
+
+
 class DownloadNotAuthorized(QobuzAPIError):
     """The provider did not return a downloadable full-track URL."""
 
@@ -113,6 +136,14 @@ class QobuzAPI(Protocol):
 
     async def search_tracks(self, query: str, *, limit: int = 50) -> list[Track]:
         """Search catalog metadata without returning audio data."""
+        ...
+
+    async def search_albums(self, query: str, *, limit: int = 50) -> list[Album]:
+        """Search album metadata without returning audio data."""
+        ...
+
+    async def get_album(self, album_id: str) -> Album:
+        """Fetch one album with its complete, ordered track list."""
         ...
 
     async def request_download(self, track_id: str, quality: str) -> DownloadGrant:
@@ -162,27 +193,125 @@ class QobuzHTTPAPI:
 
         tracks: list[Track] = []
         for item in items:
+            track = _parse_track(item)
+            if track is not None:
+                tracks.append(track)
+        return tracks
+
+    async def search_albums(self, query: str, *, limit: int = 50) -> list[Album]:
+        clean_query = query.strip()
+        if not clean_query:
+            return []
+        body = await self._authenticated_get(
+            "album/search",
+            {"query": clean_query, "limit": str(max(1, min(int(limit), 100))), "offset": "0"},
+        )
+        page = body.get("albums")
+        if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+            raise QobuzAPIError("Qobuz returned an invalid album-search response")
+        items = page["items"]
+
+        albums: list[Album] = []
+        for item in items:
             if not isinstance(item, dict):
                 continue
-            track_id = item.get("id")
-            title = item.get("title")
-            performer = item.get("performer")
-            album_data = item.get("album")
-            album_artist = album_data.get("artist") if isinstance(album_data, dict) else None
-            artist = _person_name(performer) or _person_name(album_artist)
-            album_title = album_data.get("title", "") if isinstance(album_data, dict) else ""
-            if track_id is None or not isinstance(title, str) or not title.strip():
-                continue
-            tracks.append(
-                Track(
-                    id=str(track_id),
-                    title=title.strip(),
-                    artist=artist,
-                    album=str(album_title or "").strip(),
-                    duration_seconds=_positive_int(item.get("duration")),
+            album = _parse_album(item)
+            if album is not None:
+                albums.append(album)
+        return albums
+
+    async def get_album(self, album_id: str) -> Album:
+        clean_album_id = album_id.strip()
+        if (
+            not clean_album_id
+            or len(clean_album_id) > 128
+            or any(ord(char) < 32 for char in clean_album_id)
+        ):
+            raise AlbumNotFound("Qobuz album ID is invalid")
+
+        offset = 0
+        expected_total: int | None = None
+        album: Album | None = None
+        tracks: list[Track] = []
+        seen_track_ids: set[str] = set()
+        while True:
+            try:
+                body = await self._authenticated_get(
+                    "album/get",
+                    {
+                        "album_id": clean_album_id,
+                        "limit": str(ALBUM_TRACK_PAGE_SIZE),
+                        "offset": str(offset),
+                    },
                 )
-            )
-        return tracks
+            except QobuzAPIError as exc:
+                if exc.status_code == 404:
+                    raise AlbumNotFound("Qobuz could not find this album") from exc
+                raise
+
+            page_album = _parse_album(body, fallback_id=clean_album_id)
+            if page_album is None:
+                raise QobuzAPIError("Qobuz returned invalid album details")
+            if page_album.id != clean_album_id:
+                raise QobuzAPIError("Qobuz returned details for a different album")
+            album = album or page_album
+            page = body.get("tracks")
+            if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+                raise QobuzAPIError("Qobuz returned an invalid album track listing")
+            items = page["items"]
+            reported_total = _positive_int(page.get("total")) or album.tracks_count or None
+            if reported_total is not None:
+                if expected_total is not None and reported_total != expected_total:
+                    raise QobuzAPIError("Qobuz returned inconsistent album track totals")
+                expected_total = reported_total
+                if expected_total > MAX_ALBUM_TRACKS:
+                    raise QobuzAPIError(
+                        f"Qobuz album exceeds the plugin's {MAX_ALBUM_TRACKS}-track limit"
+                    )
+                if len(tracks) > expected_total:
+                    raise QobuzAPIError("Qobuz album contains more tracks than its declared total")
+
+            for item in items:
+                track = _parse_track(item, album=album)
+                if track is None:
+                    raise QobuzAPIError("Qobuz album contains an invalid track")
+                if track.id in seen_track_ids:
+                    raise QobuzAPIError("Qobuz album pagination returned a duplicate track")
+                seen_track_ids.add(track.id)
+                tracks.append(track)
+                if expected_total is not None and len(tracks) > expected_total:
+                    raise QobuzAPIError("Qobuz album contains more tracks than its declared total")
+                if len(tracks) > MAX_ALBUM_TRACKS:
+                    raise QobuzAPIError(
+                        f"Qobuz album exceeds the plugin's {MAX_ALBUM_TRACKS}-track limit"
+                    )
+
+            if expected_total is not None:
+                if len(tracks) >= expected_total or not items:
+                    break
+            # Without a total, a short page is the only signal that pagination is complete.
+            elif len(items) < ALBUM_TRACK_PAGE_SIZE:
+                break
+            next_offset = len(tracks)
+            if next_offset <= offset:
+                raise QobuzAPIError("Qobuz album pagination did not advance")
+            offset = next_offset
+
+        if expected_total is not None and len(tracks) < expected_total:
+            raise QobuzAPIError("Qobuz returned an incomplete album track listing")
+        if album is None:
+            raise AlbumNotFound("Qobuz could not find this album")
+        return Album(
+            id=album.id,
+            title=album.title,
+            artist=album.artist,
+            tracks_count=len(tracks),
+            year=album.year,
+            version=album.version,
+            maximum_bit_depth=album.maximum_bit_depth,
+            streamable=album.streamable,
+            tracks=tuple(tracks),
+        )
 
     async def request_download(self, track_id: str, quality: str) -> DownloadGrant:
         if not track_id.isdigit():
@@ -373,6 +502,95 @@ class QobuzHTTPAPI:
         return hashlib.sha256("\0".join(values).encode("utf-8")).hexdigest()
 
 
+def _parse_album(
+    item: dict[str, Any], *, fallback_id: str | None = None
+) -> Album | None:
+    album_id = item.get("id", fallback_id)
+    title = item.get("title")
+    if (
+        isinstance(album_id, bool)
+        or not isinstance(album_id, (str, int))
+        or not str(album_id).strip()
+        or not isinstance(title, str)
+        or not title.strip()
+    ):
+        return None
+    artist = _person_name(item.get("artist"))
+    if not artist:
+        artists = item.get("artists")
+        if isinstance(artists, list):
+            main_artist = next(
+                (
+                    candidate
+                    for candidate in artists
+                    if isinstance(candidate, dict)
+                    and isinstance(candidate.get("roles"), list)
+                    and "main-artist" in candidate["roles"]
+                ),
+                None,
+            )
+            artist = _person_name(main_artist) or next(
+                (_person_name(candidate) for candidate in artists if isinstance(candidate, dict)),
+                "",
+            )
+    streamable = item.get("streamable")
+    return Album(
+        id=str(album_id),
+        title=title.strip(),
+        artist=artist,
+        tracks_count=_positive_int(item.get("tracks_count")) or 0,
+        year=_release_year(item.get("release_date_original") or item.get("release_date")),
+        version=str(item.get("version") or "").strip(),
+        maximum_bit_depth=_positive_int(item.get("maximum_bit_depth")) or 0,
+        streamable=streamable if isinstance(streamable, bool) else True,
+    )
+
+
+def _parse_track(item: Any, *, album: Album | None = None) -> Track | None:
+    if not isinstance(item, dict):
+        return None
+    track_id = item.get("id")
+    title = item.get("title")
+    if (
+        isinstance(track_id, bool)
+        or not isinstance(track_id, (str, int))
+        or not str(track_id).strip()
+        or not isinstance(title, str)
+        or not title.strip()
+    ):
+        return None
+    album_data = item.get("album")
+    album_artist = album.artist if album is not None else _person_name(
+        album_data.get("artist") if isinstance(album_data, dict) else None
+    )
+    album_title = album.title if album is not None else (
+        album_data.get("title", "") if isinstance(album_data, dict) else ""
+    )
+    streamable = item.get("streamable")
+    return Track(
+        id=str(track_id),
+        title=title.strip(),
+        artist=_person_name(item.get("performer")) or album_artist,
+        album=str(album_title or "").strip(),
+        duration_seconds=_positive_int(item.get("duration")),
+        track_number=_positive_int(item.get("track_number")),
+        disc_number=_positive_int(item.get("media_number")),
+        streamable=streamable if isinstance(streamable, bool) else None,
+    )
+
+
+def _release_year(value: Any) -> int | None:
+    if isinstance(value, int):
+        return value if 1000 <= value <= 9999 else None
+    if not isinstance(value, str):
+        return None
+    match = re.match(r"\s*(\d{4})", value)
+    if not match:
+        return None
+    year = int(match.group(1))
+    return year if 1000 <= year <= 9999 else None
+
+
 def sign_file_url(track_id: str | int, format_id: int, timestamp: int, app_secret: str) -> str:
     """Create the `track/getFileUrl` signature used by the QobuzDLX client."""
     signature_input = (
@@ -465,13 +683,17 @@ def _is_safe_download_url(url: str) -> bool:
         parsed = urlsplit(url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             return False
+        if parsed.port not in (None, 443):
+            return False
         hostname = parsed.hostname.rstrip(".").casefold()
-        if hostname == "localhost" or hostname.endswith((".localhost", ".local")):
+        if not hostname or hostname == "localhost" or hostname.endswith(
+            (".localhost", ".local", ".internal", ".lan", ".home", ".home.arpa")
+        ):
             return False
     except ValueError:
         return False
     try:
-        address = ipaddress.ip_address(parsed.hostname.strip("[]"))
+        address = ipaddress.ip_address(hostname.strip("[]"))
     except ValueError:
-        return True
+        return "." in hostname
     return address.is_global

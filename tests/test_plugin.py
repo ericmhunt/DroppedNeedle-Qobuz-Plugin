@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import tempfile
 import tomllib
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from tests.fakes import plugin_sdk
 
@@ -14,7 +17,7 @@ from tests.fakes import plugin_sdk
 sys.modules["droppedneedle_plugin"] = plugin_sdk
 
 from plugin import JOB_PREFIX, SOURCE, QobuzPlugin
-from tests.fakes.fake_qobuz_api import sample_fake_qobuz_api
+from tests.fakes.fake_qobuz_api import FakeTrack, sample_fake_qobuz_api
 
 
 class MemoryLogger:
@@ -37,6 +40,11 @@ class QobuzPluginTests(unittest.IsolatedAsyncioTestCase):
         )
         self.api = sample_fake_qobuz_api()
         self.plugin = QobuzPlugin(self.context, self.api)
+
+    def assert_no_album_staging_directories(self) -> None:
+        downloads = self.context.data_dir / "downloads"
+        if downloads.exists():
+            self.assertEqual(list(downloads.glob(".stage-qobuz-*")), [])
 
     async def test_injected_fake_api_is_configured_for_offline_tests(self) -> None:
         health = await self.plugin.health_check()
@@ -76,7 +84,124 @@ class QobuzPluginTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_empty_track_query_and_album_search_return_no_results(self) -> None:
         self.assertEqual(await self.plugin.search_track("", ""), [])
-        self.assertEqual(await self.plugin.search_album("Miles Davis", "Kind of Blue"), [])
+        self.assertEqual(await self.plugin.search_album("", ""), [])
+
+    async def test_album_search_returns_folder_mode_metadata_and_payload(self) -> None:
+        results = await self.plugin.search_album("Miles Davis", "Kind of Blue", 1959, 2)
+
+        self.assertEqual(len(results), 1)
+        result = results[0]
+        self.assertEqual(result.source, SOURCE)
+        self.assertEqual(result.plugin.title, "Miles Davis - Kind of Blue (1959)")
+        self.assertEqual(result.plugin.score, 1.0)
+        self.assertEqual(result.plugin.files, [])
+        self.assertEqual(
+            json.loads(result.plugin.payload),
+            {
+                "album_id": "album-1",
+                "quality": "flac24_max",
+                "artist": "Miles Davis",
+                "title": "Kind of Blue",
+                "year": 1959,
+                "track_count": 2,
+            },
+        )
+
+    async def test_album_filename_sanitizes_provider_metadata(self) -> None:
+        album = await self.api.get_album("album-1")
+        hostile_track = replace(
+            album.tracks[0], artist="../../outside", title="bad/.." + chr(92) + "name" + chr(0)
+        )
+
+        filename = self.plugin._filename_for_album_track(
+            "../../provider.flac", album, hostile_track, 1
+        )
+
+        self.assertEqual(Path(filename).name, filename)
+        self.assertNotIn("/", filename)
+        self.assertNotIn(chr(92), filename)
+        self.assertTrue(all(ord(char) >= 32 for char in filename))
+
+    async def test_album_enqueue_downloads_all_tracks_and_lifecycle_works(self) -> None:
+        result = (await self.plugin.search_album("Miles Davis", "Kind of Blue"))[0].plugin
+        request = plugin_sdk.EnqueueRequest(
+            task_id="album-task",
+            source=SOURCE,
+            payload=result.payload,
+        )
+
+        handle = await self.plugin.enqueue(request)
+        self.assert_no_album_staging_directories()
+        task_dir = self.context.data_dir / "downloads" / "album-task"
+        self.assertEqual(len(handle.filenames), 2)
+        self.assertTrue(handle.filenames[0].startswith("01-01 - Miles Davis - Blue in Green"))
+        self.assertTrue(handle.filenames[1].startswith("01-02 - Miles Davis - Freddie Freeloader"))
+        self.assertEqual(
+            [path.read_bytes() for path in (task_dir / name for name in handle.filenames)],
+            [b"synthetic-flac-data", b"synthetic-flac-data-2"],
+        )
+        self.assertEqual(handle.plugin_token, result.payload)
+
+        status = await self.plugin.get_status(handle)
+        self.assertEqual(status.files_total, 2)
+        self.assertEqual(status.files_completed, 2)
+        self.assertEqual(status.bytes_downloaded, len(b"synthetic-flac-data") + len(b"synthetic-flac-data-2"))
+        materialization = await self.plugin.inspect_materialization(handle)
+        self.assertEqual(materialization.state, "completed")
+        self.assertEqual(len(materialization.file_paths), 2)
+        self.assertTrue(await self.plugin.discard_client_artifacts(handle))
+        self.assertFalse(task_dir.exists())
+
+    async def test_album_failure_rolls_back_staged_tracks(self) -> None:
+        result = (await self.plugin.search_album("Miles Davis", "Kind of Blue"))[0].plugin
+        track = self.api._tracks["track-3"]
+        self.api._tracks["track-3"] = FakeTrack(metadata=track.metadata, downloads={})
+
+        with self.assertRaises(plugin_sdk.DownloadFailure) as raised:
+            await self.plugin.enqueue(
+                plugin_sdk.EnqueueRequest(task_id="failed-album", source=SOURCE, payload=result.payload)
+            )
+
+        self.assertEqual(raised.exception.fault, "source")
+        self.assertFalse((self.context.data_dir / "downloads" / "failed-album").exists())
+        self.assert_no_album_staging_directories()
+
+    async def test_album_cancellation_rolls_back_staged_tracks(self) -> None:
+        result = (await self.plugin.search_album("Miles Davis", "Kind of Blue"))[0].plugin
+        original_download = self.api.download
+        second_track_started = asyncio.Event()
+
+        async def pause_second_track(grant):
+            if grant.track_id == "track-3":
+                second_track_started.set()
+                await asyncio.Future()
+            return await original_download(grant)
+
+        self.api.download = pause_second_track
+        task = asyncio.create_task(
+            self.plugin.enqueue(
+                plugin_sdk.EnqueueRequest(task_id="cancelled-album", source=SOURCE, payload=result.payload)
+            )
+        )
+        await second_track_started.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        self.assertFalse((self.context.data_dir / "downloads" / "cancelled-album").exists())
+        self.assert_no_album_staging_directories()
+
+    async def test_album_total_size_limit_rolls_back_staged_tracks(self) -> None:
+        result = (await self.plugin.search_album("Miles Davis", "Kind of Blue"))[0].plugin
+        with patch(
+            "plugin.MAX_ALBUM_BYTES", len(b"synthetic-flac-data") + 1
+        ), self.assertRaisesRegex(plugin_sdk.DownloadFailure, "1 GiB transfer limit"):
+            await self.plugin.enqueue(
+                plugin_sdk.EnqueueRequest(task_id="oversized-album", source=SOURCE, payload=result.payload)
+            )
+
+        self.assertFalse((self.context.data_dir / "downloads" / "oversized-album").exists())
+        self.assert_no_album_staging_directories()
 
     async def test_enqueue_status_materialization_and_discard_lifecycle(self) -> None:
         result = (await self.plugin.search_track("Miles Davis", "Blue in Green"))[0].plugin
@@ -152,7 +277,7 @@ class QobuzPluginTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(plugin["api_version"], 2)
         self.assertEqual(plugin["name"], "qobuz")
-        self.assertEqual(plugin["version"], "0.2.2")
+        self.assertEqual(plugin["version"], "0.3.0")
         self.assertEqual(plugin["entrypoint"], "plugin:QobuzPlugin")
         self.assertEqual(set(plugin["capabilities"]), {"indexer", "download_client"})
         self.assertEqual(SOURCE, "plugin:qobuz")

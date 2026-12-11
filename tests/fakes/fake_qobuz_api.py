@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from qobuz_api import (
+    Album,
+    AlbumNotFound,
     DownloadGrant,
     DownloadNotAuthorized,
     Track,
@@ -20,6 +22,12 @@ class FakeTrack:
     downloads: Mapping[str, bytes]
 
 
+@dataclass(frozen=True, slots=True)
+class FakeAlbum:
+    metadata: Album
+    track_ids: tuple[str, ...]
+
+
 class FakeQobuzAPI:
     """Small fake provider API with explicit, fixture-controlled download grants.
 
@@ -28,8 +36,9 @@ class FakeQobuzAPI:
     plans, endpoints, or real media.
     """
 
-    def __init__(self, tracks: list[FakeTrack]) -> None:
+    def __init__(self, tracks: list[FakeTrack], albums: list[FakeAlbum] | None = None) -> None:
         self._tracks = {track.metadata.id: track for track in tracks}
+        self._albums = {album.metadata.id: album for album in albums or []}
         self._grants: dict[str, tuple[DownloadGrant, bytes]] = {}
 
     def is_configured(self) -> bool:
@@ -49,6 +58,38 @@ class FakeQobuzAPI:
             if terms.issubset(set(re.findall(r"[\w]+", metadata.casefold()))):
                 matches.append(track.metadata)
         return matches[:limit]
+
+    async def search_albums(self, query: str, *, limit: int = 50) -> list[Album]:
+        terms = set(re.findall(r"[\w]+", query.casefold()))
+        if not terms or limit <= 0:
+            return []
+        matches = []
+        for album in self._albums.values():
+            metadata = f"{album.metadata.title} {album.metadata.artist}"
+            if terms.issubset(set(re.findall(r"[\w]+", metadata.casefold()))):
+                matches.append(album.metadata)
+        return matches[:limit]
+
+    async def get_album(self, album_id: str) -> Album:
+        album = self._albums.get(album_id)
+        if album is None:
+            raise AlbumNotFound("album not found")
+        try:
+            tracks = tuple(self._tracks[track_id].metadata for track_id in album.track_ids)
+        except KeyError as exc:
+            raise AlbumNotFound("album contains an unknown track") from exc
+        metadata = album.metadata
+        return Album(
+            id=metadata.id,
+            title=metadata.title,
+            artist=metadata.artist,
+            tracks_count=len(tracks),
+            year=metadata.year,
+            version=metadata.version,
+            maximum_bit_depth=metadata.maximum_bit_depth,
+            streamable=metadata.streamable,
+            tracks=tracks,
+        )
 
     async def request_download(self, track_id: str, quality: str) -> DownloadGrant:
         track = self._tracks.get(track_id)
@@ -90,6 +131,8 @@ def sample_fake_qobuz_api() -> FakeQobuzAPI:
                     artist="Miles Davis",
                     album="Kind of Blue",
                     duration_seconds=337,
+                    track_number=1,
+                    disc_number=1,
                 ),
                 downloads={"flac": b"synthetic-flac-data"},
             ),
@@ -99,8 +142,34 @@ def sample_fake_qobuz_api() -> FakeQobuzAPI:
                     title="So What",
                     artist="Miles Davis",
                     album="Kind of Blue",
+                    track_number=1,
+                    disc_number=1,
                 ),
                 downloads={},
             ),
-        ]
+            FakeTrack(
+                metadata=Track(
+                    id="track-3",
+                    title="Freddie Freeloader",
+                    artist="Miles Davis",
+                    album="Kind of Blue",
+                    track_number=2,
+                    disc_number=1,
+                ),
+                downloads={"flac": b"synthetic-flac-data-2"},
+            ),
+        ],
+        [
+            FakeAlbum(
+                metadata=Album(
+                    id="album-1",
+                    title="Kind of Blue",
+                    artist="Miles Davis",
+                    tracks_count=2,
+                    year=1959,
+                    maximum_bit_depth=24,
+                ),
+                track_ids=("track-1", "track-3"),
+            )
+        ],
     )
