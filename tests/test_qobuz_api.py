@@ -115,12 +115,61 @@ class FakeHTTP:
 
 
 class QobuzHTTPAPITests(unittest.IsolatedAsyncioTestCase):
+    def test_login_mode_is_inferred_from_exclusive_credential_pairs(self) -> None:
+        valid_settings = (
+            {"username": "listener@example.test", "password": "not-a-real-password"},
+            {"user_id": "77", "auth_token": AUTH_TOKEN},
+        )
+        invalid_settings = (
+            {},
+            {"username": "listener@example.test"},
+            {"user_id": "77"},
+            {
+                "username": "listener@example.test",
+                "password": "not-a-real-password",
+                "user_id": "77",
+                "auth_token": AUTH_TOKEN,
+            },
+            {
+                "username": "listener@example.test",
+                "password": "not-a-real-password",
+                "auth_token": AUTH_TOKEN,
+            },
+        )
+
+        for settings in valid_settings:
+            with self.subTest(settings=tuple(settings)):
+                api = QobuzHTTPAPI(SimpleNamespace(settings=settings, http=FakeHTTP()))
+                self.assertTrue(api.is_configured())
+
+        for settings in invalid_settings:
+            with self.subTest(settings=tuple(settings)):
+                api = QobuzHTTPAPI(SimpleNamespace(settings=settings, http=FakeHTTP()))
+                self.assertFalse(api.is_configured())
+
+    async def test_invalid_or_mixed_login_settings_fail_before_network_requests(self) -> None:
+        http = FakeHTTP()
+        api = QobuzHTTPAPI(
+            SimpleNamespace(
+                settings={
+                    "username": "listener@example.test",
+                    "password": "not-a-real-password",
+                    "user_id": "77",
+                    "auth_token": AUTH_TOKEN,
+                },
+                http=http,
+            )
+        )
+
+        with self.assertRaisesRegex(QobuzAPIError, "leave the other login fields blank"):
+            await api.check_connection()
+        self.assertEqual(http.calls, [])
+
     async def test_password_login_and_track_search_use_headers_and_form_post(self) -> None:
         http = FakeHTTP()
         api = QobuzHTTPAPI(
             SimpleNamespace(
                 settings={
-                    "auth_mode": "password",
                     "username": "listener@example.test",
                     "password": "not-a-real-password",
                 },
@@ -149,7 +198,7 @@ class QobuzHTTPAPITests(unittest.IsolatedAsyncioTestCase):
         http = FakeHTTP()
         api = QobuzHTTPAPI(
             SimpleNamespace(
-                settings={"auth_mode": "token", "user_id": "77", "auth_token": AUTH_TOKEN},
+                settings={"user_id": "77", "auth_token": AUTH_TOKEN},
                 http=http,
             )
         )
@@ -165,7 +214,7 @@ class QobuzHTTPAPITests(unittest.IsolatedAsyncioTestCase):
         http = FakeHTTP()
         api = QobuzHTTPAPI(
             SimpleNamespace(
-                settings={"auth_mode": "token", "user_id": "999", "auth_token": AUTH_TOKEN},
+                settings={"user_id": "999", "auth_token": AUTH_TOKEN},
                 http=http,
             )
         )
@@ -178,7 +227,6 @@ class QobuzHTTPAPITests(unittest.IsolatedAsyncioTestCase):
         api = QobuzHTTPAPI(
             SimpleNamespace(
                 settings={
-                    "auth_mode": "token",
                     "user_id": "77",
                     "auth_token": AUTH_TOKEN,
                 },

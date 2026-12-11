@@ -60,7 +60,10 @@ class QobuzPlugin:
         if not self.is_configured():
             return ServiceStatus(
                 status="error",
-                message="Set Login method and the matching Qobuz credentials in plugin settings.",
+                message=(
+                    "Enter either a Qobuz username and password, or a user ID and auth token. "
+                    "Leave the other login fields blank."
+                ),
             )
         try:
             await self.api.check_connection()

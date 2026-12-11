@@ -16,10 +16,12 @@ The repository must be public and contain the plugin files before DroppedNeedle 
 
 ## Set up your Qobuz login
 
-Choose one login method in the plugin settings:
+Enter credentials for exactly one login method; the plugin detects which method to use from the fields you fill in:
 
-- **Username and password:** set `auth_mode` to `password`, then provide your Qobuz username or email and password.
-- **User ID and auth token:** set `auth_mode` to `token`, then provide `user_id` and `auth_token`. The plugin checks that the token belongs to that user ID.
+- **Username and password:** provide your Qobuz username or email and password. Leave the user ID and auth token blank.
+- **User ID and auth token:** provide your user ID and auth token. The plugin checks that the token belongs to that user ID. Leave the username and password blank.
+
+If both methods are filled in, or neither pair is complete, the plugin reports a configuration error rather than guessing.
 
 The password and auth token are marked as secret settings and encrypted by DroppedNeedle at rest. Password login is sent as a form POST; the token is sent in an HTTP header. Neither is placed in search-result data or a URL. Enter credentials only in DroppedNeedle's settings—do not post them in issues, chat, logs, screenshots, or test fixtures.
 
