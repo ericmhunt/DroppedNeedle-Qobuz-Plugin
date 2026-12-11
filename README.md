@@ -1,6 +1,6 @@
 # DroppedNeedle Qobuz Plugin
 
-Search Qobuz for albums or individual tracks and download them through DroppedNeedle. In DroppedNeedle, the source is shown as **`PLUGIN:QOBUZ`**. The plugin connects directly to Qobuz; it does not require or contact a QobuzDLX server.
+Search Qobuz for albums or individual tracks and download them through DroppedNeedle. In DroppedNeedle, the source is shown as **`PLUGIN:QOBUZ`**.
 
 This is an early, unofficial integration. Its API behavior is based in part on the direct Qobuz client in [QobuzDLX](https://github.com/L-at-nnes/qobuzdlx.web), and may change if Qobuz changes its services. If you want a more full-featured Qobuz experience, check out the [QobuzDLX repository](https://github.com/L-at-nnes/qobuzdlx.web).
 
@@ -15,7 +15,7 @@ Plugins run with the server user's filesystem and network permissions, so review
 
 ## Set up your Qobuz login
 
-Provide your Qobuz user ID and auth token. The plugin verifies that the token belongs to that user ID; both fields are required. Password login is not supported.
+Provide your Qobuz user ID and auth token, see [here](https://github.com/ImAiiR/QobuzDownloaderX/wiki/Logging-In-(The-Alternate-Way)) for documentation on how to find those details.  The plugin verifies that the token belongs to that user ID; both fields are required. Do not use your actual Qobuz credentials as that is not supported.
 
 The auth token is marked as a secret setting and encrypted by DroppedNeedle at rest. It is sent in an HTTP header, never in a URL or search result. Enter it only in DroppedNeedle's settings; never share it in issues, chats, logs or screenshots.
 
