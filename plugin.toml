@@ -1,0 +1,49 @@
+[plugin]
+name = "qobuz"
+display_name = "Qobuz"
+version = "0.1.0"
+api_version = 2
+entrypoint = "plugin:QobuzPlugin"
+capabilities = ["download_client", "indexer"]
+description = "Direct Qobuz track search and downloads using account credentials."
+author = "DroppedNeedle-Qobuz-Plugin contributors"
+
+[[settings]]
+key = "auth_mode"
+label = "Login method"
+help = "Enter password or token."
+
+[[settings]]
+key = "username"
+label = "Qobuz username or email"
+help = "Used with password login."
+
+[[settings]]
+key = "password"
+label = "Qobuz password"
+help = "Used only when Login method is password."
+secret = true
+
+[[settings]]
+key = "user_id"
+label = "Qobuz user ID"
+help = "Used with token login; it is checked against the account returned by Qobuz."
+
+[[settings]]
+key = "auth_token"
+label = "Qobuz auth token"
+help = "Used only when Login method is token."
+secret = true
+
+[[settings]]
+key = "audio_quality"
+label = "Audio quality"
+help = "flac24_max (default), flac24, flac16, or mp3_320."
+
+[[capability]]
+id = "download_client"
+display_name = "Qobuz"
+
+[[capability]]
+id = "indexer"
+target_source = "plugin:qobuz"
