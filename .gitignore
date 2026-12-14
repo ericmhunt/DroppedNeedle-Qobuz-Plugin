@@ -21,7 +21,13 @@ __pycache__/
 .venv/
 venv/
 
-# Local-only agent guidance and pre-alignment backup
+AGENTS.md
+
+# Local-only agent guidance and backups
 COPILOT.md
 COPILOT.md.pre-alignment.bak
 COPILOT.md.*.bak
+AGENTS.md.*.bak
+/docs/agent/
+/docs/architecture/
+/docs/project/
