@@ -20,3 +20,14 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
+
+AGENTS.md
+
+# Local-only agent guidance and backups
+COPILOT.md
+COPILOT.md.pre-alignment.bak
+COPILOT.md.*.bak
+AGENTS.md.*.bak
+/docs/agent/
+/docs/architecture/
+/docs/project/
